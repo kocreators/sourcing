@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import Modal from '@/components/Modal'
 
 const COLUMNS = [
@@ -210,6 +211,11 @@ export default function SourcingBoard() {
           >
             + New Card
           </button>
+          {me?.role === 'admin' && (
+            <Link href="/admin" className="text-sm text-gray-300 hover:text-white">
+              ⚙️ Admin
+            </Link>
+          )}
           {me?.username && (
             <div className="flex items-center gap-2 bg-gray-800 rounded-full pl-1 pr-3 py-1">
               <span className="w-6 h-6 rounded-full bg-gray-600 flex items-center justify-center text-xs font-bold">
