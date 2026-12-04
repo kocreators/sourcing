@@ -1,9 +1,9 @@
 'use client'
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import Modal from '@/components/Modal'
-import CardDetails from '@/components/CardDetails'
+import CardDetails, { MentionTextarea, uploadPhoto } from '@/components/CardDetails'
 import { mentions } from '@/lib/mentions'
 
 const COLUMNS = [
@@ -28,38 +28,71 @@ async function request(url, method, body) {
   return data
 }
 
-function NewCardForm({ onCreate, onCancel }) {
+function NewCardForm({ me, users, onCreate, onCancel }) {
   const [notes, setNotes] = useState('')
   const [price, setPrice] = useState('')
+  const [photos, setPhotos] = useState([]) // { file, preview }
+  const [message, setMessage] = useState('')
   const [error, setError] = useState(null)
-  const [saving, setSaving] = useState(false)
+  const [progress, setProgress] = useState(null)
+
+  // Free the preview URLs when the form closes.
+  const photosRef = useRef(photos)
+  photosRef.current = photos
+  useEffect(() => () => photosRef.current.forEach((p) => URL.revokeObjectURL(p.preview)), [])
+
+  const addPhotos = (fileList) => {
+    const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/'))
+    setPhotos((prev) => [...prev, ...files.map((file) => ({ file, preview: URL.createObjectURL(file) }))])
+  }
+
+  const removePhoto = (i) =>
+    setPhotos((prev) => {
+      URL.revokeObjectURL(prev[i].preview)
+      return prev.filter((_, j) => j !== i)
+    })
 
   const submit = async (e) => {
     e.preventDefault()
-    setSaving(true)
+    if (!notes.trim() && !price && !photos.length) {
+      setError('Add notes, a price, or a photo')
+      return
+    }
     setError(null)
+    setProgress('Saving card…')
     try {
-      await onCreate({ notes, price })
+      await onCreate({ notes, price, message, photos: photos.map((p) => p.file) }, setProgress)
     } catch (err) {
       setError(err.message)
-      setSaving(false)
+      setProgress(null)
     }
   }
 
+  const busy = progress !== null
+
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form
+      onSubmit={submit}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault()
+        addPhotos(e.dataTransfer.files)
+      }}
+      className="space-y-4"
+    >
       <div>
         <label className="block text-xs font-medium text-gray-600 mb-1">Notes</label>
         <textarea
           autoFocus
-          rows={5}
+          rows={4}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
           placeholder="Supplier, item, quantity, details…"
           className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900"
         />
       </div>
-      <div>
+
+      <div className="max-w-[12rem]">
         <label className="block text-xs font-medium text-gray-600 mb-1">Price</label>
         <div className="relative">
           <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-gray-400">$</span>
@@ -72,19 +105,74 @@ function NewCardForm({ onCreate, onCancel }) {
           />
         </div>
       </div>
-      <p className="text-xs text-gray-400">You can add photos and messages once the card is created.</p>
+
+      <div>
+        <label className="block text-xs font-medium text-gray-600 mb-1">Photos</label>
+        <div className="grid grid-cols-4 gap-2">
+          {photos.map((p, i) => (
+            <div key={p.preview} className="relative aspect-square">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={p.preview} alt="" className="w-full h-full object-cover rounded-lg border border-gray-200" />
+              {!busy && (
+                <button
+                  type="button"
+                  onClick={() => removePhoto(i)}
+                  className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 text-white text-sm leading-none"
+                  title="Remove"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+          ))}
+          <label
+            className={`aspect-square border-2 border-dashed border-gray-200 rounded-lg flex flex-col items-center justify-center text-center text-xs text-gray-400 ${
+              busy ? 'opacity-50' : 'cursor-pointer hover:border-gray-300 hover:text-gray-600'
+            }`}
+          >
+            <span className="text-xl leading-none mb-1">+</span>
+            {photos.length ? 'More' : 'Add photos'}
+            <input
+              type="file"
+              accept="image/*"
+              multiple
+              disabled={busy}
+              className="hidden"
+              onChange={(e) => {
+                addPhotos(e.target.files)
+                e.target.value = ''
+              }}
+            />
+          </label>
+        </div>
+      </div>
+
+      <div>
+        <label className="block text-xs font-medium text-gray-600 mb-1">Message (optional)</label>
+        <MentionTextarea
+          value={message}
+          onChange={setMessage}
+          users={users}
+          me={me}
+          rows={2}
+          placeholder="Start the conversation… type @ to tag someone"
+        />
+      </div>
+
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="flex items-center gap-2">
         <button
           type="submit"
-          disabled={saving}
+          disabled={busy}
           className="bg-gray-900 text-white text-sm font-medium px-4 py-2 rounded-lg disabled:opacity-60"
         >
-          {saving ? 'Saving…' : 'Add to Pending'}
+          {busy ? progress : 'Add to Pending'}
         </button>
-        <button type="button" onClick={onCancel} className="text-sm text-gray-500 hover:text-gray-800 px-2">
-          Cancel
-        </button>
+        {!busy && (
+          <button type="button" onClick={onCancel} className="text-sm text-gray-500 hover:text-gray-800 px-2">
+            Cancel
+          </button>
+        )}
       </div>
     </form>
   )
@@ -211,11 +299,30 @@ export default function SourcingBoard() {
     }
   }
 
-  const create = async (fields) => {
-    const card = await request('/api/cards', 'POST', { ...fields, status: 'pending' })
+  // Creates the card, then attaches photos and the first message. If a photo
+  // fails, the card still exists: open it so the rest can be added from there.
+  const create = async ({ notes, price, message, photos }, setProgress) => {
+    let card = await request('/api/cards', 'POST', { notes, price, status: 'pending' })
     setCards((prev) => [card, ...prev])
+    const failed = []
+    for (const [i, file] of photos.entries()) {
+      setProgress(`Uploading photo ${i + 1} of ${photos.length}…`)
+      try {
+        card = await uploadPhoto(card.id, file)
+      } catch {
+        failed.push(file.name)
+      }
+    }
+    if (message.trim()) {
+      setProgress('Posting message…')
+      card = await request(`/api/cards/${card.id}/comments`, 'POST', { text: message })
+    }
+    replace(card)
     setAdding(false)
-    setOpenId(card.id) // straight into the card so photos can be added
+    if (failed.length) {
+      setOpenId(card.id)
+      window.alert(`The card was saved, but ${failed.length} photo(s) didn't upload: ${failed.join(', ')}. You can add them from the card.`)
+    }
   }
 
   const mineCount = useMemo(() => (cards || []).filter((c) => mentions(c, me?.username)).length, [cards, me])
@@ -344,10 +451,10 @@ export default function SourcingBoard() {
       </main>
 
       {adding && (
-        <Modal onClose={() => setAdding(false)}>
+        <Modal wide onClose={() => setAdding(false)}>
           <div className="p-5">
             <h2 className="font-semibold text-lg text-gray-900 mb-4">New card</h2>
-            <NewCardForm onCreate={create} onCancel={() => setAdding(false)} />
+            <NewCardForm me={me} users={users} onCreate={create} onCancel={() => setAdding(false)} />
           </div>
         </Modal>
       )}

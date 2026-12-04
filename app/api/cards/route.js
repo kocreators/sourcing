@@ -31,7 +31,6 @@ export async function POST(req) {
   const notes = String(body.notes ?? '').trim()
   const price = parsePrice(body.price)
   const status = STATUSES.includes(body.status) ? body.status : 'pending'
-  if (!notes && price == null) return NextResponse.json({ error: 'Add notes or a price' }, { status: 400 })
   if (price === undefined) return NextResponse.json({ error: 'Price must be a number' }, { status: 400 })
 
   const rows = await sql`

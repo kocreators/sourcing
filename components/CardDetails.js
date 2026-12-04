@@ -25,6 +25,16 @@ async function request(url, method, body, headers) {
   return data
 }
 
+// Shrinks a photo in the browser and attaches it to a card. Returns the updated card.
+export async function uploadPhoto(cardId, original) {
+  const file = await shrinkImage(original)
+  if (file.size > 4.4 * 1024 * 1024) throw new Error(`${original.name} is too large (max ~4 MB)`)
+  return request(`/api/cards/${cardId}/images`, 'POST', file, {
+    'Content-Type': file.type || 'image/jpeg',
+    'x-filename': encodeURIComponent(file.name || 'photo.jpg'),
+  })
+}
+
 // Renders message text with @mentions highlighted; mentions of the viewer stand out more.
 function MessageText({ text, me }) {
   const parts = []
@@ -58,14 +68,7 @@ function Photos({ card, onChange }) {
     setUploading(files.length)
     for (const original of files) {
       try {
-        const file = await shrinkImage(original)
-        if (file.size > 4.4 * 1024 * 1024) throw new Error(`${original.name} is too large (max ~4 MB)`)
-        onChange(
-          await request(`/api/cards/${card.id}/images`, 'POST', file, {
-            'Content-Type': file.type || 'image/jpeg',
-            'x-filename': encodeURIComponent(file.name || 'photo.jpg'),
-          }),
-        )
+        onChange(await uploadPhoto(card.id, original))
       } catch (err) {
         setError(err.message || 'Upload failed')
       }
@@ -175,29 +178,88 @@ function Photos({ card, onChange }) {
   )
 }
 
-function Messages({ card, me, users, onChange }) {
-  const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState(null)
+// Textarea with @mention suggestions. Enter calls onSubmit (when given); Shift+Enter adds a line.
+export function MentionTextarea({ value, onChange, users, me, onSubmit, placeholder, rows = 2, inputRef }) {
   const [highlight, setHighlight] = useState(0)
-  const endRef = useRef(null)
-  const inputRef = useRef(null)
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'nearest' })
-  }, [card.comments.length])
+  const ownRef = useRef(null)
+  const ref = inputRef || ownRef
 
   // An unfinished "@word" at the end of the text is the active mention query.
-  const match = text.match(/(?:^|\s)@([\w.-]*)$/)
+  const match = value.match(/(?:^|\s)@([\w.-]*)$/)
   const query = match ? match[1].toLowerCase() : null
   const suggestions =
     query !== null ? users.filter((u) => u !== me?.username && u.toLowerCase().startsWith(query)).slice(0, 6) : []
 
   const applyMention = (username) => {
-    setText((prev) => prev.replace(/(^|\s)@([\w.-]*)$/, `$1@${username} `))
+    onChange(value.replace(/(^|\s)@([\w.-]*)$/, `$1@${username} `))
     setHighlight(0)
-    inputRef.current?.focus()
+    ref.current?.focus()
   }
+
+  const onKeyDown = (e) => {
+    if (suggestions.length) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        const step = e.key === 'ArrowDown' ? 1 : -1
+        setHighlight((h) => (h + step + suggestions.length) % suggestions.length)
+        return
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault()
+        applyMention(suggestions[Math.min(highlight, suggestions.length - 1)])
+        return
+      }
+    }
+    if (onSubmit && e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      onSubmit()
+    }
+  }
+
+  return (
+    <div className="relative flex-1">
+      {suggestions.length > 0 && (
+        <div className="absolute bottom-full mb-1 left-0 bg-white border border-gray-200 rounded-lg shadow-lg overflow-hidden w-56 z-10">
+          {suggestions.map((u, i) => (
+            <button
+              key={u}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                applyMention(u)
+              }}
+              className={`w-full text-left px-3 py-2 text-sm ${i === highlight ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
+            >
+              @{u}
+            </button>
+          ))}
+        </div>
+      )}
+      <textarea
+        ref={ref}
+        rows={rows}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value)
+          setHighlight(0)
+        }}
+        onKeyDown={onKeyDown}
+        placeholder={placeholder}
+        className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 resize-none block"
+      />
+    </div>
+  )
+}
+
+function Messages({ card, me, users, onChange }) {
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState(null)
+  const endRef = useRef(null)
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [card.comments.length])
 
   const send = async () => {
     if (!text.trim() || sending) return
@@ -218,26 +280,6 @@ function Messages({ card, me, users, onChange }) {
       onChange(await request(`/api/cards/${card.id}/comments/${c.id}`, 'DELETE'))
     } catch (err) {
       setError(err.message)
-    }
-  }
-
-  const onKeyDown = (e) => {
-    if (suggestions.length) {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        e.preventDefault()
-        const step = e.key === 'ArrowDown' ? 1 : -1
-        setHighlight((h) => (h + step + suggestions.length) % suggestions.length)
-        return
-      }
-      if (e.key === 'Enter' || e.key === 'Tab') {
-        e.preventDefault()
-        applyMention(suggestions[Math.min(highlight, suggestions.length - 1)])
-        return
-      }
-    }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      send()
     }
   }
 
@@ -279,36 +321,15 @@ function Messages({ card, me, users, onChange }) {
         <div ref={endRef} />
       </div>
 
-      <div className="relative">
-        {suggestions.length > 0 && (
-          <div className="absolute bottom-full mb-1 left-0 bg-white border border-gray-200 rounded-lg shadow-lg overflow-hidden w-56 z-10">
-            {suggestions.map((u, i) => (
-              <button
-                key={u}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault()
-                  applyMention(u)
-                }}
-                className={`w-full text-left px-3 py-2 text-sm ${i === highlight ? 'bg-gray-100' : 'hover:bg-gray-50'}`}
-              >
-                @{u}
-              </button>
-            ))}
-          </div>
-        )}
+      <div>
         <div className="flex gap-2 items-end">
-          <textarea
-            ref={inputRef}
-            rows={2}
+          <MentionTextarea
             value={text}
-            onChange={(e) => {
-              setText(e.target.value)
-              setHighlight(0)
-            }}
-            onKeyDown={onKeyDown}
+            onChange={setText}
+            users={users}
+            me={me}
+            onSubmit={send}
             placeholder="Write a message… type @ to tag someone"
-            className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 resize-none"
           />
           <button
             onClick={send}
