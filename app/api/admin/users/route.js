@@ -11,7 +11,11 @@ const bad = (error, status = 400) => NextResponse.json({ error }, { status })
 export async function GET() {
   if (!(await requireAdmin(await cookies()))) return unauthorized()
 
-  const users = await sql`SELECT * FROM sourcing_users ORDER BY created_date ASC`
+  const users = await sql`
+    SELECT s.*, CASE WHEN s.password_hash IS NULL THEN d.email END AS devboard_email
+    FROM sourcing_users s LEFT JOIN devboard_users d ON d.username = s.username
+    ORDER BY s.created_date ASC
+  `
   // DevBoard users who don't have Sourcing access yet, for the "existing user" picker.
   const available = await sql`
     SELECT d.username FROM devboard_users d

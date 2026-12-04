@@ -39,7 +39,11 @@ export async function PATCH(req, { params }) {
     await sql`UPDATE sourcing_users SET password_hash = ${hashPassword(password)}, updated_date = now() WHERE id = ${id}`
   }
 
-  const rows = await sql`SELECT * FROM sourcing_users WHERE id = ${id}`
+  const rows = await sql`
+    SELECT s.*, CASE WHEN s.password_hash IS NULL THEN d.email END AS devboard_email
+    FROM sourcing_users s LEFT JOIN devboard_users d ON d.username = s.username
+    WHERE s.id = ${id}
+  `
   return NextResponse.json(toUser(rows[0]))
 }
 

@@ -260,6 +260,11 @@ export default function SourcingBoard() {
   )
 
   useEffect(() => {
+    const linked = new URLSearchParams(window.location.search).get('card')
+    if (linked) {
+      setOpenId(linked)
+      window.history.replaceState(null, '', '/')
+    }
     load()
     fetch('/api/auth/me')
       .then((r) => r.json())

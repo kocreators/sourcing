@@ -24,7 +24,11 @@ export async function proxy(req) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
   if (!payload) {
-    return NextResponse.redirect(new URL('/login', req.url))
+    // Remember where they were going (e.g. a card linked from an email).
+    const login = new URL('/login', req.url)
+    const next = pathname + req.nextUrl.search
+    if (next !== '/') login.searchParams.set('next', next)
+    return NextResponse.redirect(login)
   }
 
   return NextResponse.next()

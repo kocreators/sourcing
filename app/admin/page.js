@@ -95,7 +95,7 @@ function AddUser({ devboardUsers, onAdded }) {
             ))}
           </select>
         )}
-        <input type="email" placeholder="Email (optional)" value={email} onChange={(e) => setEmail(e.target.value)} className={input} />
+        <input type="email" placeholder="Email (for @mention alerts)" value={email} onChange={(e) => setEmail(e.target.value)} className={input} />
         <select value={role} onChange={(e) => setRole(e.target.value)} className={input}>
           {ROLES.map((r) => (
             <option key={r} value={r}>
@@ -127,6 +127,52 @@ function AddUser({ devboardUsers, onAdded }) {
         {saving ? 'Adding…' : 'Add user'}
       </button>
     </form>
+  )
+}
+
+// Email used for @mention alerts. Linked DevBoard accounts fall back to their DevBoard email.
+function EmailField({ user, onSave }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(user.email || '')
+  const effective = user.email || user.devboard_email
+
+  if (editing) {
+    return (
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault()
+          await onSave(value.trim())
+          setEditing(false)
+        }}
+        className="flex gap-1.5 mt-1"
+      >
+        <input
+          autoFocus
+          type="email"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder="name@company.com"
+          className="border border-gray-300 rounded px-2 py-1 text-xs text-gray-900 w-48"
+        />
+        <button className="text-xs font-medium text-gray-900">Save</button>
+        <button type="button" onClick={() => setEditing(false)} className="text-xs text-gray-400">
+          Cancel
+        </button>
+      </form>
+    )
+  }
+
+  return (
+    <button onClick={() => setEditing(true)} className="text-xs text-left mt-0.5 hover:underline">
+      {effective ? (
+        <span className="text-gray-500">
+          {effective}
+          {!user.email && <span className="text-gray-400"> (from DevBoard)</span>}
+        </span>
+      ) : (
+        <span className="text-amber-700">+ Add email for @mention alerts</span>
+      )}
+    </button>
   )
 }
 
@@ -168,7 +214,7 @@ function UserRow({ user, isMe, onChange, onRemove, onPasswordReset }) {
           {user.username}
           {isMe && <span className="ml-1.5 text-[10px] text-gray-400">(you)</span>}
         </div>
-        {user.email && <div className="text-xs text-gray-500">{user.email}</div>}
+        <EmailField user={user} onSave={(email) => run(async () => onChange(await request(`/api/admin/users/${user.id}`, 'PATCH', { email })))} />
         {error && <div className="text-xs text-red-600 mt-1">{error}</div>}
       </td>
       <td className="py-3 pr-3">

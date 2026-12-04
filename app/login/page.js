@@ -22,7 +22,9 @@ export default function Login() {
         const data = await res.json().catch(() => ({}))
         throw new Error(data.error || 'Invalid username or password')
       }
-      window.location.href = '/'
+      // Only follow same-site paths, never an outside URL.
+      const next = new URLSearchParams(window.location.search).get('next') || '/'
+      window.location.href = next.startsWith('/') && !next.startsWith('//') ? next : '/'
     } catch (err) {
       setError(err.message)
       setSubmitting(false)
