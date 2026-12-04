@@ -54,8 +54,8 @@ function NewCardForm({ me, users, onCreate, onCancel }) {
 
   const submit = async (e) => {
     e.preventDefault()
-    if (!notes.trim() && !price && !photos.length) {
-      setError('Add notes, a price, or a photo')
+    if (!notes.trim() && !price && !photos.length && !message.trim()) {
+      setError('The card is empty. Add a note, price, photo, or message.')
       return
     }
     setError(null)
