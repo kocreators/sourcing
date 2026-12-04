@@ -1,8 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import Modal from '@/components/Modal'
+import CardDetails from '@/components/CardDetails'
+import { mentions } from '@/lib/mentions'
 
 const COLUMNS = [
   { key: 'pending', label: 'Pending', dot: 'bg-amber-500' },
@@ -15,9 +17,20 @@ const money = (n) =>
 
 const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '')
 
-function CardForm({ initial, submitLabel, onSubmit, onCancel, onDelete }) {
-  const [notes, setNotes] = useState(initial?.notes ?? '')
-  const [price, setPrice] = useState(initial?.price ?? '')
+async function request(url, method, body) {
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'Something went wrong')
+  return data
+}
+
+function NewCardForm({ onCreate, onCancel }) {
+  const [notes, setNotes] = useState('')
+  const [price, setPrice] = useState('')
   const [error, setError] = useState(null)
   const [saving, setSaving] = useState(false)
 
@@ -26,7 +39,7 @@ function CardForm({ initial, submitLabel, onSubmit, onCancel, onDelete }) {
     setSaving(true)
     setError(null)
     try {
-      await onSubmit({ notes, price })
+      await onCreate({ notes, price })
     } catch (err) {
       setError(err.message)
       setSaving(false)
@@ -59,6 +72,7 @@ function CardForm({ initial, submitLabel, onSubmit, onCancel, onDelete }) {
           />
         </div>
       </div>
+      <p className="text-xs text-gray-400">You can add photos and messages once the card is created.</p>
       {error && <p className="text-sm text-red-600">{error}</p>}
       <div className="flex items-center gap-2">
         <button
@@ -66,46 +80,60 @@ function CardForm({ initial, submitLabel, onSubmit, onCancel, onDelete }) {
           disabled={saving}
           className="bg-gray-900 text-white text-sm font-medium px-4 py-2 rounded-lg disabled:opacity-60"
         >
-          {saving ? 'Saving…' : submitLabel}
+          {saving ? 'Saving…' : 'Add to Pending'}
         </button>
         <button type="button" onClick={onCancel} className="text-sm text-gray-500 hover:text-gray-800 px-2">
           Cancel
         </button>
-        {onDelete && (
-          <button type="button" onClick={onDelete} className="ml-auto text-sm text-red-500 hover:underline">
-            Delete
-          </button>
-        )}
       </div>
     </form>
   )
 }
 
-function Card({ card, onDragStart, onOpen, onMove }) {
+function Card({ card, me, onDragStart, onOpen, onMove }) {
   const idx = COLUMNS.findIndex((c) => c.key === card.status)
   const prev = COLUMNS[idx - 1]
   const next = COLUMNS[idx + 1]
+  const cover = card.images[0]
+  const taggedMe = mentions(card, me?.username)
 
   return (
     <div
       draggable
       onDragStart={() => onDragStart(card.id)}
-      className="bg-white border border-gray-200 rounded-lg p-3 cursor-grab active:cursor-grabbing"
+      className={`bg-white border rounded-lg overflow-hidden cursor-grab active:cursor-grabbing ${
+        taggedMe ? 'border-amber-300 ring-1 ring-amber-200' : 'border-gray-200'
+      }`}
     >
-      <button onClick={() => onOpen(card)} className="block w-full text-left">
-        {card.notes ? (
-          <p className="text-sm text-gray-900 whitespace-pre-wrap break-words line-clamp-4">{card.notes}</p>
-        ) : (
-          <p className="text-sm text-gray-400 italic">No notes</p>
+      <button onClick={() => onOpen(card.id)} className="block w-full text-left">
+        {cover && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={cover.url} alt="" draggable={false} className="w-full h-32 object-cover bg-gray-100" />
         )}
-        <div className="flex items-center justify-between mt-2">
-          <span className={`text-sm font-semibold ${card.price == null ? 'text-gray-300' : 'text-gray-900'}`}>
-            {card.price == null ? 'No price' : money(card.price)}
-          </span>
-          <span className="text-[11px] text-gray-400">{fmtDate(card.created_date)}</span>
+        <div className="p-3">
+          {card.notes ? (
+            <p className="text-sm text-gray-900 whitespace-pre-wrap break-words line-clamp-4">{card.notes}</p>
+          ) : (
+            <p className="text-sm text-gray-400 italic">No notes</p>
+          )}
+          <div className="flex items-center justify-between mt-2">
+            <span className={`text-sm font-semibold ${card.price == null ? 'text-gray-300' : 'text-gray-900'}`}>
+              {card.price == null ? 'No price' : money(card.price)}
+            </span>
+            <span className="text-[11px] text-gray-400">{fmtDate(card.created_date)}</span>
+          </div>
+          {(card.images.length > 0 || card.comments.length > 0 || taggedMe) && (
+            <div className="flex items-center gap-3 mt-2 text-[11px] text-gray-500">
+              {card.images.length > 0 && <span>📷 {card.images.length}</span>}
+              {card.comments.length > 0 && <span>💬 {card.comments.length}</span>}
+              {taggedMe && (
+                <span className="ml-auto bg-amber-100 text-amber-800 font-semibold px-1.5 py-0.5 rounded">@ you</span>
+              )}
+            </div>
+          )}
         </div>
       </button>
-      <div className="flex items-center justify-between mt-2 pt-2 border-t border-gray-100">
+      <div className="flex items-center justify-between px-3 py-2 border-t border-gray-100">
         {prev ? (
           <button onClick={() => onMove(card, prev.key)} className="text-[11px] text-gray-500 hover:text-gray-900">
             ← {prev.label}
@@ -126,37 +154,49 @@ function Card({ card, onDragStart, onOpen, onMove }) {
 export default function SourcingBoard() {
   const [cards, setCards] = useState(null)
   const [me, setMe] = useState(null)
+  const [users, setUsers] = useState([])
   const [search, setSearch] = useState('')
+  const [onlyMine, setOnlyMine] = useState(false)
   const [dragId, setDragId] = useState(null)
   const [adding, setAdding] = useState(false)
-  const [editing, setEditing] = useState(null)
+  const [openId, setOpenId] = useState(null)
   const [loadError, setLoadError] = useState(null)
 
-  const load = () =>
-    fetch('/api/cards')
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Could not load cards'))))
-      .then(setCards)
-      .catch((e) => setLoadError(e.message))
+  const load = useCallback(
+    () =>
+      fetch('/api/cards')
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Could not load cards'))))
+        .then(setCards)
+        .catch((e) => setLoadError(e.message)),
+    [],
+  )
 
   useEffect(() => {
     load()
-    fetch('/api/auth/me').then((r) => r.json()).then(setMe)
-  }, [])
+    fetch('/api/auth/me')
+      .then((r) => r.json())
+      .then(setMe)
+    fetch('/api/users')
+      .then((r) => r.json())
+      .then((list) => Array.isArray(list) && setUsers(list))
+      .catch(() => {})
+  }, [load])
+
+  // Pick up teammates' new cards and messages without a manual refresh
+  // (paused while a card is open so it doesn't shift under you).
+  useEffect(() => {
+    const refresh = () => document.visibilityState === 'visible' && !openId && load()
+    const timer = setInterval(refresh, 30000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [load, openId])
 
   const logout = async () => {
     await fetch('/api/auth/logout', { method: 'POST' })
     window.location.href = '/login'
-  }
-
-  const request = async (url, method, body) => {
-    const res = await fetch(url, {
-      method,
-      headers: { 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined,
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(data.error || 'Something went wrong')
-    return data
   }
 
   const replace = (card) => setCards((prev) => prev.map((c) => (c.id === card.id ? card : c)))
@@ -175,27 +215,27 @@ export default function SourcingBoard() {
     const card = await request('/api/cards', 'POST', { ...fields, status: 'pending' })
     setCards((prev) => [card, ...prev])
     setAdding(false)
+    setOpenId(card.id) // straight into the card so photos can be added
   }
 
-  const save = async (fields) => {
-    replace(await request(`/api/cards/${editing.id}`, 'PATCH', fields))
-    setEditing(null)
-  }
-
-  const remove = async () => {
-    if (!window.confirm('Delete this card?')) return
-    await request(`/api/cards/${editing.id}`, 'DELETE')
-    setCards((prev) => prev.filter((c) => c.id !== editing.id))
-    setEditing(null)
-  }
+  const mineCount = useMemo(() => (cards || []).filter((c) => mentions(c, me?.username)).length, [cards, me])
 
   const grouped = useMemo(() => {
     const q = search.toLowerCase()
-    const list = (cards || []).filter((c) => !q || c.notes.toLowerCase().includes(q) || String(c.price ?? '').includes(q))
+    const list = (cards || []).filter((c) => {
+      if (onlyMine && !mentions(c, me?.username)) return false
+      if (!q) return true
+      return (
+        c.notes.toLowerCase().includes(q) ||
+        String(c.price ?? '').includes(q) ||
+        c.comments.some((m) => m.text.toLowerCase().includes(q))
+      )
+    })
     return Object.fromEntries(COLUMNS.map((col) => [col.key, list.filter((c) => c.status === col.key)]))
-  }, [cards, search])
+  }, [cards, search, onlyMine, me])
 
   const total = (key) => grouped[key]?.reduce((sum, c) => sum + (c.price || 0), 0) || 0
+  const openCard = cards?.find((c) => c.id === openId)
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -231,12 +271,35 @@ export default function SourcingBoard() {
       </header>
 
       <main className="max-w-6xl mx-auto p-6 w-full">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search cards..."
-          className="w-full border border-gray-300 rounded-lg px-4 py-2.5 text-sm bg-white text-gray-900 mb-6"
-        />
+        <div className="flex flex-wrap items-center gap-3 mb-6">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search notes, prices, messages..."
+            className="flex-1 min-w-[12rem] border border-gray-300 rounded-lg px-4 py-2.5 text-sm bg-white text-gray-900"
+          />
+          <div className="flex shrink-0 bg-white border border-gray-300 rounded-lg overflow-hidden">
+            <button
+              onClick={() => setOnlyMine(false)}
+              className={`px-3 py-2 text-sm font-medium ${!onlyMine ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-50'}`}
+            >
+              All cards
+            </button>
+            <button
+              onClick={() => setOnlyMine(true)}
+              className={`px-3 py-2 text-sm font-medium flex items-center gap-1.5 ${
+                onlyMine ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-50'
+              }`}
+            >
+              @ Tagged me
+              {mineCount > 0 && (
+                <span className={`text-[11px] px-1.5 rounded-full ${onlyMine ? 'bg-white/20' : 'bg-amber-100 text-amber-800'}`}>
+                  {mineCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
 
         {loadError ? (
           <p className="text-red-600 text-sm">{loadError}</p>
@@ -263,9 +326,9 @@ export default function SourcingBoard() {
                 </div>
                 <div className="space-y-2">
                   {grouped[col.key].map((card) => (
-                    <Card key={card.id} card={card} onDragStart={setDragId} onOpen={setEditing} onMove={move} />
+                    <Card key={card.id} card={card} me={me} onDragStart={setDragId} onOpen={setOpenId} onMove={move} />
                   ))}
-                  {col.key === 'pending' && (
+                  {col.key === 'pending' && !onlyMine && (
                     <button
                       onClick={() => setAdding(true)}
                       className="w-full text-sm text-gray-500 hover:text-gray-900 hover:bg-gray-200 rounded-lg py-2"
@@ -284,29 +347,25 @@ export default function SourcingBoard() {
         <Modal onClose={() => setAdding(false)}>
           <div className="p-5">
             <h2 className="font-semibold text-lg text-gray-900 mb-4">New card</h2>
-            <CardForm submitLabel="Add to Pending" onSubmit={create} onCancel={() => setAdding(false)} />
+            <NewCardForm onCreate={create} onCancel={() => setAdding(false)} />
           </div>
         </Modal>
       )}
 
-      {editing && (
-        <Modal onClose={() => setEditing(null)}>
-          <div className="p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="font-semibold text-lg text-gray-900">Edit card</h2>
-              <span className="text-xs text-gray-400">
-                {editing.created_by ? `Added by ${editing.created_by} · ` : ''}
-                {fmtDate(editing.created_date)}
-              </span>
-            </div>
-            <CardForm
-              initial={editing}
-              submitLabel="Save"
-              onSubmit={save}
-              onCancel={() => setEditing(null)}
-              onDelete={remove}
-            />
-          </div>
+      {openCard && (
+        <Modal wide onClose={() => setOpenId(null)}>
+          <CardDetails
+            key={openCard.id}
+            card={openCard}
+            me={me}
+            users={users}
+            onChange={replace}
+            onDelete={() => {
+              setCards((prev) => prev.filter((c) => c.id !== openCard.id))
+              setOpenId(null)
+            }}
+            onClose={() => setOpenId(null)}
+          />
         </Modal>
       )}
     </div>

@@ -2,13 +2,24 @@ import { NextResponse } from 'next/server'
 import { cookies } from 'next/headers'
 import { sql } from '@/lib/db'
 import { getSession } from '@/lib/auth'
-import { ensureTable, toCard, parsePrice, STATUSES } from '@/lib/cards'
+import { ensureTable, toCard, toImage, toComment, parsePrice, STATUSES } from '@/lib/cards'
 
 export async function GET() {
   if (!(await getSession(await cookies()))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   await ensureTable()
-  const rows = await sql`SELECT * FROM sourcing_cards ORDER BY created_date DESC`
-  return NextResponse.json(rows.map(toCard))
+  const [rows, images, comments] = await Promise.all([
+    sql`SELECT * FROM sourcing_cards ORDER BY created_date DESC`,
+    sql`SELECT * FROM sourcing_card_images ORDER BY created_date ASC`,
+    sql`SELECT * FROM sourcing_card_comments ORDER BY created_date ASC`,
+  ])
+  const group = (list, map) =>
+    list.reduce((acc, r) => {
+      ;(acc[r.card_id] ??= []).push(map(r))
+      return acc
+    }, {})
+  const imagesBy = group(images, toImage)
+  const commentsBy = group(comments, toComment)
+  return NextResponse.json(rows.map((r) => toCard(r, imagesBy[r.id] || [], commentsBy[r.id] || [])))
 }
 
 export async function POST(req) {
